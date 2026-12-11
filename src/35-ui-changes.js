@@ -642,7 +642,7 @@ function ContextMenuHost() {
   );
 }
 
-async function copyText(text) {
+async function copyText(text, message) {
   const value = String(text);
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -657,10 +657,69 @@ async function copyText(text) {
       document.execCommand("copy");
       document.body.removeChild(area);
     }
-    toast("已复制", "success");
+    toast(message || "已复制", message ? "warning" : "success");
   } catch (error) {
     reportError(error, "复制失败");
   }
+}
+
+/* ---------- 对话输入框引用 ---------- */
+
+// 宿主只经 composer://draft 广播草稿，不提供读取接口；null 表示插件加载后尚未收到。
+let composerDraft = null;
+
+function setComposerDraftCache(payload) {
+  composerDraft = payload && typeof payload.text === "string" ? payload.text : "";
+}
+
+/** 与宿主 mentionToken 同一语法：/ 开头的正斜杠绝对路径（C:/x → /C:/x），含空白时加引号。 */
+function composerMention(absPath) {
+  const slashed = toSlash(absPath).trim();
+  const mention = slashed.startsWith("/") ? slashed : "/" + slashed;
+  return /\s/.test(mention) ? '@"' + mention + '"' : "@" + mention;
+}
+
+/** 把文件以 @ 引用追加到当前会话输入框末尾；setDraft 是替换语义，必须基于已知草稿拼接。 */
+function referenceInComposer(absPaths) {
+  const tokens = absPaths.map(composerMention).join(" ");
+  if (composerDraft === null) {
+    // 未知草稿时直接写入会覆盖用户已输入的内容，退回剪贴板。
+    return copyText(tokens, "未能读取输入框内容，引用已复制，请粘贴到输入框");
+  }
+  const separator = !composerDraft || /\s$/.test(composerDraft) ? "" : " ";
+  const next = composerDraft + separator + tokens + " ";
+  try {
+    appCtx.composer.setDraft(next);
+  } catch (error) {
+    reportError(error, "引用失败（需要打开一个会话）");
+    return;
+  }
+  composerDraft = next;
+  toast("已引用到输入框", "success");
+}
+
+/** 右侧面板改动文件的右键菜单。 */
+function panelFileMenuItems(repo, entry) {
+  const absPath = joinPath(repo, entry.path);
+  return [
+    {
+      label: "查看差异",
+      icon: "eye",
+      onClick: () => {
+        selectFile(repo, entry, modeForEntry(entry));
+        openWorkbench("changes", repo);
+      },
+    },
+    entry.unmerged
+      ? null
+      : entry.staged
+        ? { label: "取消暂存", icon: "minus", onClick: () => unstageEntries(repo, [entry]) }
+        : { label: "暂存文件", icon: "plus", onClick: () => stageEntries(repo, [entry]) },
+    { separator: true },
+    { label: "引用到对话", icon: "edit", onClick: () => referenceInComposer([absPath]) },
+    { label: "复制相对路径", icon: "copy", onClick: () => copyText(entry.path) },
+    { label: "复制绝对路径", icon: "copy", onClick: () => copyText(isWindows() ? absPath.replace(/\//g, "\\") : absPath) },
+  ].filter(Boolean);
 }
 
 /* ---------- 差异面板 ---------- */

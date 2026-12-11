@@ -10,7 +10,7 @@
  * ------------------------------------------------------------------------- */
 
 const PLUGIN_ID = "git-workbench";
-const PLUGIN_VERSION = "0.2.29";
+const PLUGIN_VERSION = "0.3.0";
 const GIT_MAX_OUTPUT = 64 * 1024; // 宿主 plugin_exec_run 单流上限
 const NETWORK_TIMEOUT_MS = 300 * 1000; // 宿主上限
 const DEFAULT_TIMEOUT_MS = 30 * 1000;
@@ -6222,11 +6222,12 @@ const PLUGIN_CSS = `
  * 会把插件内部任何 z-index 困在自身层叠上下文里；右侧页签等宿主 chrome 带
  * relative z-10 就会透上来。借宿主注入的 unlayered 样式把“包含全屏弹窗的
  * 覆盖层容器”抬到页面壳层级（宿主同层是 z-100，模态 z-110 / 菜单 z-120
- * 仍在其上，toast z-105 保持在弹窗上方）。两个选择器分别覆盖全屏工作台与
- * 独立确认框（设置页等无工作台场景），都不匹配时零开销。 */
+ * 仍在其上，toast z-105 保持在弹窗上方）。选择器分别覆盖全屏工作台、独立
+ * 确认框（设置页等无工作台场景）与右键菜单（右侧面板），都不匹配时零开销。 */
 [data-plugin-overlay-host]:has(.cg-workbench-modal){z-index:100}
 [data-plugin-overlay-host]:has(.cg-dialog){z-index:100}
-/* 不支持 :has() 的 WebView 由 OverlayHost 在打开工作台/对话框时给宿主容器加类。 */
+[data-plugin-overlay-host]:has(.cg-menu){z-index:100}
+/* 不支持 :has() 的 WebView 由 OverlayHost 在打开工作台/对话框/菜单时给宿主容器加类。 */
 [data-plugin-overlay-host].cg-overlay-raised{z-index:100}
 .cg-workbench-modal>.cg-root{flex:1;width:100%;min-width:0}
 .cg-workbench-close{flex:none}
@@ -6978,7 +6979,7 @@ function OverlayHost() {
   }, [s.workbenchOpen, Boolean(s.diffDialog)]);
   // :has() 需要 Chromium 105+；旧 WebView 上改为直接标记宿主覆盖层容器。
   useEffect(() => {
-    if (!s.workbenchOpen && !s.dialog) return;
+    if (!s.workbenchOpen && !s.dialog && !contextMenuState) return;
     const root = modalRef.current;
     const host = root && typeof root.closest === "function"
       ? root.closest("[data-plugin-overlay-host]")
@@ -6986,7 +6987,7 @@ function OverlayHost() {
     if (!host) return;
     host.classList.add("cg-overlay-raised");
     return () => host.classList.remove("cg-overlay-raised");
-  }, [s.workbenchOpen, s.dialog]);
+  }, [s.workbenchOpen, s.dialog, Boolean(contextMenuState)]);
   const onKeyDown = (event) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
@@ -8251,7 +8252,7 @@ function ContextMenuHost() {
   );
 }
 
-async function copyText(text) {
+async function copyText(text, message) {
   const value = String(text);
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -8266,10 +8267,69 @@ async function copyText(text) {
       document.execCommand("copy");
       document.body.removeChild(area);
     }
-    toast("已复制", "success");
+    toast(message || "已复制", message ? "warning" : "success");
   } catch (error) {
     reportError(error, "复制失败");
   }
+}
+
+/* ---------- 对话输入框引用 ---------- */
+
+// 宿主只经 composer://draft 广播草稿，不提供读取接口；null 表示插件加载后尚未收到。
+let composerDraft = null;
+
+function setComposerDraftCache(payload) {
+  composerDraft = payload && typeof payload.text === "string" ? payload.text : "";
+}
+
+/** 与宿主 mentionToken 同一语法：/ 开头的正斜杠绝对路径（C:/x → /C:/x），含空白时加引号。 */
+function composerMention(absPath) {
+  const slashed = toSlash(absPath).trim();
+  const mention = slashed.startsWith("/") ? slashed : "/" + slashed;
+  return /\s/.test(mention) ? '@"' + mention + '"' : "@" + mention;
+}
+
+/** 把文件以 @ 引用追加到当前会话输入框末尾；setDraft 是替换语义，必须基于已知草稿拼接。 */
+function referenceInComposer(absPaths) {
+  const tokens = absPaths.map(composerMention).join(" ");
+  if (composerDraft === null) {
+    // 未知草稿时直接写入会覆盖用户已输入的内容，退回剪贴板。
+    return copyText(tokens, "未能读取输入框内容，引用已复制，请粘贴到输入框");
+  }
+  const separator = !composerDraft || /\s$/.test(composerDraft) ? "" : " ";
+  const next = composerDraft + separator + tokens + " ";
+  try {
+    appCtx.composer.setDraft(next);
+  } catch (error) {
+    reportError(error, "引用失败（需要打开一个会话）");
+    return;
+  }
+  composerDraft = next;
+  toast("已引用到输入框", "success");
+}
+
+/** 右侧面板改动文件的右键菜单。 */
+function panelFileMenuItems(repo, entry) {
+  const absPath = joinPath(repo, entry.path);
+  return [
+    {
+      label: "查看差异",
+      icon: "eye",
+      onClick: () => {
+        selectFile(repo, entry, modeForEntry(entry));
+        openWorkbench("changes", repo);
+      },
+    },
+    entry.unmerged
+      ? null
+      : entry.staged
+        ? { label: "取消暂存", icon: "minus", onClick: () => unstageEntries(repo, [entry]) }
+        : { label: "暂存文件", icon: "plus", onClick: () => stageEntries(repo, [entry]) },
+    { separator: true },
+    { label: "引用到对话", icon: "edit", onClick: () => referenceInComposer([absPath]) },
+    { label: "复制相对路径", icon: "copy", onClick: () => copyText(entry.path) },
+    { label: "复制绝对路径", icon: "copy", onClick: () => copyText(isWindows() ? absPath.replace(/\//g, "\\") : absPath) },
+  ].filter(Boolean);
 }
 
 /* ---------- 差异面板 ---------- */
@@ -9432,7 +9492,7 @@ function treeEntries(node, out) {
 function FileTreeList(props) {
   const h = appCtx.react.createElement;
   const { useState, useMemo } = appCtx.react;
-  const { files, activePath, onSelect, codeOf, toneOf, checkedOf, onToggleCheck, onCheckMany, onActivate } = props;
+  const { files, activePath, onSelect, codeOf, toneOf, checkedOf, onToggleCheck, onCheckMany, onActivate, onContextMenu } = props;
   const readCode = codeOf || ((entry) => entry.code);
   const readTone = toneOf || ((entry) => statusTone(entry.code));
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -9490,6 +9550,7 @@ function FileTreeList(props) {
             title: entry.origPath ? entry.origPath + " → " + node.path : node.path,
             onClick: () => onSelect(entry),
             onDoubleClick: onActivate ? () => onActivate(entry) : undefined,
+            onContextMenu: onContextMenu ? (event) => onContextMenu(entry, event) : undefined,
           },
           h("span", { className: "cg-chev", style: { width: 11, flex: "none" } }),
           checkedOf
@@ -10881,6 +10942,12 @@ function sectionToggleKeys(toggle) {
   };
 }
 
+function openPanelFileMenu(repo, entry, event) {
+  event.preventDefault();
+  event.stopPropagation();
+  openContextMenu(event.clientX, event.clientY, panelFileMenuItems(repo, entry));
+}
+
 function CompactPanel(props) {
   const h = appCtx.react.createElement;
   const { useEffect, useState } = appCtx.react;
@@ -11141,6 +11208,7 @@ function CompactPanel(props) {
                                 selectFile(repo, entry, modeForEntry(entry));
                                 openWorkbench("changes", repo);
                               },
+                              onContextMenu: (entry, event) => openPanelFileMenu(repo, entry, event),
                             })
                           : group.entries.map((entry) =>
                               h(
@@ -11152,6 +11220,7 @@ function CompactPanel(props) {
                                     selectFile(repo, entry, modeForEntry(entry));
                                     openWorkbench("changes", repo);
                                   },
+                                  onContextMenu: (event) => openPanelFileMenu(repo, entry, event),
                                   title: entry.path,
                                 },
                                 h("input", {
@@ -11336,6 +11405,7 @@ function registerGitWorkbench(ctx) {
   };
 
   add(ctx.theme.injectCss(PLUGIN_CSS));
+  add(ctx.events.on("composer://draft", setComposerDraftCache));
 
   add(ctx.ui.registerPanelTab({
     key: "git-status",
@@ -11521,6 +11591,7 @@ function registerGitWorkbench(ctx) {
       }
     }
     disposeStore();
+    composerDraft = null;
     appCtx = null;
   };
 }

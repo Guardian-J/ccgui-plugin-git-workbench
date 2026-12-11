@@ -37,11 +37,12 @@ const PLUGIN_CSS = `
  * 会把插件内部任何 z-index 困在自身层叠上下文里；右侧页签等宿主 chrome 带
  * relative z-10 就会透上来。借宿主注入的 unlayered 样式把“包含全屏弹窗的
  * 覆盖层容器”抬到页面壳层级（宿主同层是 z-100，模态 z-110 / 菜单 z-120
- * 仍在其上，toast z-105 保持在弹窗上方）。两个选择器分别覆盖全屏工作台与
- * 独立确认框（设置页等无工作台场景），都不匹配时零开销。 */
+ * 仍在其上，toast z-105 保持在弹窗上方）。选择器分别覆盖全屏工作台、独立
+ * 确认框（设置页等无工作台场景）与右键菜单（右侧面板），都不匹配时零开销。 */
 [data-plugin-overlay-host]:has(.cg-workbench-modal){z-index:100}
 [data-plugin-overlay-host]:has(.cg-dialog){z-index:100}
-/* 不支持 :has() 的 WebView 由 OverlayHost 在打开工作台/对话框时给宿主容器加类。 */
+[data-plugin-overlay-host]:has(.cg-menu){z-index:100}
+/* 不支持 :has() 的 WebView 由 OverlayHost 在打开工作台/对话框/菜单时给宿主容器加类。 */
 [data-plugin-overlay-host].cg-overlay-raised{z-index:100}
 .cg-workbench-modal>.cg-root{flex:1;width:100%;min-width:0}
 .cg-workbench-close{flex:none}
@@ -793,7 +794,7 @@ function OverlayHost() {
   }, [s.workbenchOpen, Boolean(s.diffDialog)]);
   // :has() 需要 Chromium 105+；旧 WebView 上改为直接标记宿主覆盖层容器。
   useEffect(() => {
-    if (!s.workbenchOpen && !s.dialog) return;
+    if (!s.workbenchOpen && !s.dialog && !contextMenuState) return;
     const root = modalRef.current;
     const host = root && typeof root.closest === "function"
       ? root.closest("[data-plugin-overlay-host]")
@@ -801,7 +802,7 @@ function OverlayHost() {
     if (!host) return;
     host.classList.add("cg-overlay-raised");
     return () => host.classList.remove("cg-overlay-raised");
-  }, [s.workbenchOpen, s.dialog]);
+  }, [s.workbenchOpen, s.dialog, Boolean(contextMenuState)]);
   const onKeyDown = (event) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {

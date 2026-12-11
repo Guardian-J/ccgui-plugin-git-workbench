@@ -558,7 +558,7 @@ function treeEntries(node, out) {
 function FileTreeList(props) {
   const h = appCtx.react.createElement;
   const { useState, useMemo } = appCtx.react;
-  const { files, activePath, onSelect, codeOf, toneOf, checkedOf, onToggleCheck, onCheckMany, onActivate } = props;
+  const { files, activePath, onSelect, codeOf, toneOf, checkedOf, onToggleCheck, onCheckMany, onActivate, onContextMenu } = props;
   const readCode = codeOf || ((entry) => entry.code);
   const readTone = toneOf || ((entry) => statusTone(entry.code));
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -616,6 +616,7 @@ function FileTreeList(props) {
             title: entry.origPath ? entry.origPath + " → " + node.path : node.path,
             onClick: () => onSelect(entry),
             onDoubleClick: onActivate ? () => onActivate(entry) : undefined,
+            onContextMenu: onContextMenu ? (event) => onContextMenu(entry, event) : undefined,
           },
           h("span", { className: "cg-chev", style: { width: 11, flex: "none" } }),
           checkedOf

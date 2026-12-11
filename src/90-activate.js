@@ -123,6 +123,7 @@ function registerGitWorkbench(ctx) {
   };
 
   add(ctx.theme.injectCss(PLUGIN_CSS));
+  add(ctx.events.on("composer://draft", setComposerDraftCache));
 
   add(ctx.ui.registerPanelTab({
     key: "git-status",
@@ -308,6 +309,7 @@ function registerGitWorkbench(ctx) {
       }
     }
     disposeStore();
+    composerDraft = null;
     appCtx = null;
   };
 }

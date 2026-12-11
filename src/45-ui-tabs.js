@@ -942,6 +942,12 @@ function sectionToggleKeys(toggle) {
   };
 }
 
+function openPanelFileMenu(repo, entry, event) {
+  event.preventDefault();
+  event.stopPropagation();
+  openContextMenu(event.clientX, event.clientY, panelFileMenuItems(repo, entry));
+}
+
 function CompactPanel(props) {
   const h = appCtx.react.createElement;
   const { useEffect, useState } = appCtx.react;
@@ -1202,6 +1208,7 @@ function CompactPanel(props) {
                                 selectFile(repo, entry, modeForEntry(entry));
                                 openWorkbench("changes", repo);
                               },
+                              onContextMenu: (entry, event) => openPanelFileMenu(repo, entry, event),
                             })
                           : group.entries.map((entry) =>
                               h(
@@ -1213,6 +1220,7 @@ function CompactPanel(props) {
                                     selectFile(repo, entry, modeForEntry(entry));
                                     openWorkbench("changes", repo);
                                   },
+                                  onContextMenu: (event) => openPanelFileMenu(repo, entry, event),
                                   title: entry.path,
                                 },
                                 h("input", {
